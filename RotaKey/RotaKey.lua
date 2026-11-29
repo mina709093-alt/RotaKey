@@ -360,19 +360,22 @@ end
 ------------------------------------------------------------
 -- 스타일 도우미 (상수의 레벨업 가이드와 같은 스타일)
 ------------------------------------------------------------
--- 상수 스타일 색 (상수팩 공통 색)
-local C_BG = { 0.035, 0.055, 0.065 }
-local C_PANEL = { 0.02, 0.035, 0.042 }
-local C_EDGE = { 0, 0, 0 }
-local C_TEXT = { 0.93, 0.94, 0.96 }
-local C_MUTED = { 0.55, 0.60, 0.63 }
-local C_ACCENT = { 0.063, 0.816, 0.627 }
-local C_ACCENT_HI = { 0.16, 0.88, 0.70 }
-local C_SEL = { 0.045, 0.32, 0.26 }
-local C_SEL_HI = { 0.06, 0.40, 0.32 }
-local C_BTN = { 0.055, 0.085, 0.10 }
-local C_BTN_HI = { 0.08, 0.12, 0.14 }
-local BG_ALPHA = 0.92
+-- (0.13.3) 상수팩 공통 모양: KQuestGuide Skin.lua(KQG.Skin) 값과 같음. 값을 바꿀 때는 Skin.lua와 같이 고칩니다.
+--   KQuestGuide 없이도 동작하도록 값을 이 파일에 둡니다(KQG.Skin을 부르지 않음). 이름(C_*)은 예전 그대로입니다.
+--   C_PANEL·C_BTN·C_SEL은 바탕(BG) 위에 검정·흰색·강조색을 덧칠한 값(KQG 버튼·선택 모양)입니다.
+local C_BG = { 0.078, 0.078, 0.090 }        -- BG
+local C_PANEL = { 0.055, 0.055, 0.063 }     -- BG에 검정 30%
+local C_EDGE = { 0.024, 0.024, 0.027 }      -- BORDER
+local C_TEXT = { 0.949, 0.933, 0.902 }      -- INK.text
+local C_MUTED = { 0.55, 0.51, 0.45 }        -- INK.off
+local C_ACCENT = { 0.72, 0.70, 0.66 }       -- ACCENT
+local C_ACCENT_HI = { 0.86, 0.84, 0.80 }    -- ACCENT를 밝게
+local C_SEL = { 0.258, 0.252, 0.250 }       -- BG에 ACCENT 28%
+local C_SEL_HI = { 0.309, 0.302, 0.295 }    -- BG에 ACCENT 36%
+local C_BTN = { 0.133, 0.133, 0.145 }       -- BG에 흰색 6%
+local C_BTN_HI = { 0.189, 0.189, 0.199 }    -- BG에 흰색 12%
+local C_GRAD = { { 0.118, 0.565, 1 }, { 0.635, 0.369, 0.780 }, { 1, 0.604, 0.122 } } -- GRAD
+local BG_ALPHA = 0.95
 
 -- 레벨업 가이드 글꼴(마루부리)을 쓰고, 없으면 기본 글꼴로
 local FONT_R = "Interface\\AddOns\\KQuestGuide\\fonts\\MaruBuri-Regular.ttf"
@@ -401,12 +404,39 @@ local function flat(f, bg, edge, a)
     f:SetBackdropBorderColor(edge[1], edge[2], edge[3], 1)
 end
 
+-- 단색 칠하기 (SetColorTexture가 없으면 흰 텍스처에 색 입히기). KQG.Skin.Solid와 같음
+local function solid(tex, c, al)
+    if tex.SetColorTexture then
+        tex:SetColorTexture(c[1], c[2], c[3], al or 1)
+    else
+        tex:SetTexture("Interface\\Buttons\\WHITE8X8")
+        tex:SetVertexColor(c[1], c[2], c[3], al or 1)
+    end
+end
+
+-- 가로 그라데이션 (새 방식 SetGradient → 예전 방식 SetGradientAlpha → 안 되면 단색). KQG.Skin.Grad와 같음
+local function grad(tex, a, b)
+    solid(tex, { 1, 1, 1 })
+    local ok = false
+    if CreateColor then
+        ok = pcall(tex.SetGradient, tex, "HORIZONTAL", CreateColor(a[1], a[2], a[3], 1), CreateColor(b[1], b[2], b[3], 1))
+    end
+    if not ok then ok = pcall(tex.SetGradientAlpha, tex, "HORIZONTAL", a[1], a[2], a[3], 1, b[1], b[2], b[3], 1) end
+    if not ok then solid(tex, a) end
+end
+
+-- 창 맨 위 파랑 → 보라 → 주황 선 (KQG.Skin.TopLine과 같은 모양, 높이는 예전 강조선 그대로 3)
 local function accentLine(f)
     local t = f:CreateTexture(nil, "ARTWORK")
     t:SetPoint("TOPLEFT", 1, -1)
-    t:SetPoint("TOPRIGHT", -1, -1)
+    t:SetPoint("TOPRIGHT", f, "TOP", 0, -1)
     t:SetHeight(3)
-    t:SetColorTexture(C_ACCENT[1], C_ACCENT[2], C_ACCENT[3], 1)
+    local t2 = f:CreateTexture(nil, "ARTWORK")
+    t2:SetPoint("TOPLEFT", f, "TOP", 0, -1)
+    t2:SetPoint("TOPRIGHT", -1, -1)
+    t2:SetHeight(3)
+    grad(t, C_GRAD[1], C_GRAD[2])
+    grad(t2, C_GRAD[2], C_GRAD[3])
     return t
 end
 
