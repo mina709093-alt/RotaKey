@@ -1763,7 +1763,7 @@ ev:SetScript("OnEvent", function(_, e, a1, ...)
         end
         applyAllCond()
         refreshStatus()
-        C_Timer.After(5, function() out("로드됨. 미니맵 버튼이나 /rk 로 설정창을 엽니다.") end)
+        -- (0.13.2) 접속할 때마다 뜨던 "로드됨" 안내는 뺌(업데이트·문제가 있을 때만 알림, 2026-11-29 사용자 결정)
     elseif e == "PLAYER_TARGET_CHANGED" then
         local guid = UnitGUID("target")
         if guid and (isSecret(guid) or guid ~= lastGUID) then

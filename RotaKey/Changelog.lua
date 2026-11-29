@@ -2,6 +2,9 @@
 if not SangsuPack or not SangsuPack.RegisterChangelog then return end
 
 SangsuPack:RegisterChangelog("RotaKey", {
+  { ver = "0.13.2",
+    "접속할 때마다 뜨던 \"로드됨\" 안내를 없앴습니다. 설정창은 미니맵 버튼이나 /rk로 엽니다.",
+  },
   { ver = "0.13.1",
     "상세옵션: 같은 명령(/cast, /use)이 연달아 오고 그중 조건(Shift, Ctrl 등)이 붙은 줄이 있으면, 게임 매크로에서는 한 줄로 합쳐 넣습니다. 예: /cast [mod:ctrl] 연쇄 치유; [mod:shift] 치유의 물결; 하급 치유의 물결. 전에는 조건 없는 줄이 먼저 시전되어 아래 조건 줄이 동작하지 않았습니다.",
     "합치는 순서: 조건이 많은 줄 → Ctrl → Alt → Shift → 그 밖의 조건 → 조건 없는 줄(맨 뒤). 합친 매크로 맨 위에는 #showtooltip을 넣습니다(255자 안일 때만, 이미 있으면 그대로). 상세옵션에 적은 줄은 바뀌지 않고, 미리보기와 글자 수는 실제로 들어가는 글로 보여 줍니다.",
