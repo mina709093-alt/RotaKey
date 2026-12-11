@@ -36,6 +36,28 @@ local function statusLines()
     return { string.format("매크로메이커 %s: 이 캐릭터 그룹 %d개", version(), n) }
 end
 
+-- (0.15.0) 비서 창(코어 0.2.0): [열기] = 설정창(미니맵 단추 왼쪽 클릭과 같음)
+local function openMain()
+    local f = rawget(_G, "RotaKeyFrame")
+    if type(f) == "table" and f.SetShown then f:SetShown(not f:IsShown()) end
+end
+
+-- (0.15.0) 옛 미니맵 단추: 코어가 "숨김"이면 숨기고, 아니면 보입니다(이 애드온에는 숨김 설정이 없음).
+--   옛 코어(OldMinimapHidden 없음)면 아무것도 안 합니다.
+local function applyMinimap(ac)
+    local b = rawget(_G, "RotaKeyMinimapButton")
+    if type(b) ~= "table" or not b.SetShown then return end
+    local ok, hide = pcall(ac.OldMinimapHidden)
+    b:SetShown(not (ok and hide == true))
+end
+
+local function watchMinimap(ac)
+    if type(ac.OldMinimapHidden) ~= "function" then return end
+    pcall(applyMinimap, ac)
+    if type(ac.Subscribe) == "function" then pcall(ac.Subscribe, "OLD_MINIMAP_CHANGED", function() applyMinimap(ac) end) end
+    if C_Timer and C_Timer.After then C_Timer.After(1, function() pcall(applyMinimap, ac) end) end
+end
+
 local function connect()
     local ac = core()
     if not ac then return end
@@ -44,8 +66,11 @@ local function connect()
         kind = "option",
         addon = ADDON,
         toggle = false, -- 끄기 미지원: 설정 창에 [항상] (코어 0.1.4)
+        open = openMain, -- (0.15.0) 코어 0.2.0 비서 창 [열기]. 옛 코어는 이 칸을 무시
+        slash = "/rk, /퀵클릭",
     })
     if type(ac.AddStatus) == "function" then pcall(ac.AddStatus, ADDON, statusLines, 81) end
+    watchMinimap(ac)
 end
 
 local ev = CreateFrame("Frame")
