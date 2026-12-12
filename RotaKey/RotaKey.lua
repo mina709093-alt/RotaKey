@@ -1,11 +1,20 @@
--- 매크로메이커 (RotaKey) 0.11.0
+-- 매크로메이커 (RotaKey) 0.20.0
 -- 그룹별 스킬 로테이션을 퀵슬롯 매크로 아이콘 하나로 실행
 -- /castsequence reset=target/combat 매크로 (대상이 바뀌거나 전투가 끝나면 1번부터)
 
 local ADDON = "RotaKey"
 local MAX_SLOTS = 10
-local SLOTS_PER_ROW = 5
 local MACRO_LIMIT = 255
+-- (0.16.1) 255 한도는 UTF-8 글자 수로 셉니다. 블리자드 매크로 창(letters=255)과 같은 단위.
+-- 한글 1글자 = 1. 예전에는 바이트(#)로 세서 한글 매크로를 85자 근처에서 막았습니다.
+local function macroLen(s)
+    local _, n = tostring(s or ""):gsub("[^\128-\191]", "")
+    return n
+end
+-- 게임 쪽 본문 비교용: 줄 끝 공백·\r 차이는 같은 것으로 봄
+local function normBody(s)
+    return (tostring(s or ""):gsub("\r", ""):gsub("%s+$", ""))
+end
 local DEFAULT_ICON = 134400 -- 물음표
 
 local isSecret = issecretvalue or function() return false end
@@ -324,6 +333,8 @@ end
 
 local function buildBody(g)
     if g.custom and g.lines then
+        -- (0.16.1) 게임 매크로 창에서 가져온 그룹은 적힌 그대로 저장(합치기 없음)
+        if g.verbatim then return table.concat(g.lines, "\n"), #g.lines end
         return (customBody(g.lines)), #g.lines
     end
     local atk = g.attack and "/startattack\n" or ""
@@ -530,6 +541,10 @@ end
 ------------------------------------------------------------
 -- 메인 창
 ------------------------------------------------------------
+-- (0.20.0) 예전 매크로 편집 창(그룹 목록 + 슬롯 + [상세옵션])은 없앴습니다
+--   (사용자 승인 2026-12-12 "옛 창은 바로 지우기"). 그룹 편집은 메인 창 성장 › 전투 매크로 › [그룹]
+--   (UI/GroupPage.lua, 코어 Kit 카드)에서 합니다. 이 파일은 자료 바꾸기·저장·조건부 아이콘·상태창만 맡습니다.
+--   RotaKeyFrame(전역 이름)은 그대로 두고, 이제 퀵클릭(QuickClick.lua) 창으로만 씁니다.
 local F = CreateFrame("Frame", "RotaKeyFrame", UIParent, "BackdropTemplate")
 F:SetSize(600, 636)
 F:SetPoint("CENTER")
@@ -551,173 +566,90 @@ tinsert(UISpecialFrames, "RotaKeyFrame")
 
 local title = Txt(F, 16, true)
 title:SetPoint("TOPLEFT", 14, -12)
-title:SetText("매크로메이커")
+title:SetText("퀵클릭")
 local subTitle = Txt(F, 12, false, true)
 subTitle:SetPoint("LEFT", title, "RIGHT", 8, -1)
-subTitle:SetText("스킬 로테이션")
+subTitle:SetText("파티창 클릭 시전")
 
 local closeBtn = iconTextButton(F, "X")
 closeBtn:SetPoint("TOPRIGHT", -8, -10)
 closeBtn:SetScript("OnClick", function() F:Hide() end)
 
--- 좌측: 그룹 목록
-local left = CreateFrame("Frame", nil, F, "BackdropTemplate")
-left:SetPoint("TOPLEFT", 10, -40)
-left:SetSize(140, 586)
-flat(left, C_PANEL)
-
-local groupLabel = Txt(left, 13, true)
-groupLabel:SetPoint("TOPLEFT", 8, -8)
-groupLabel:SetText("그룹")
-
-local groupBtns = {}
-local addBtn = makeButton(left, "그룹 추가", 124)
-addBtn:SetPoint("BOTTOM", 0, 64)
-local dupBtn = makeButton(left, "그룹 복제", 124)
-dupBtn:SetPoint("BOTTOM", 0, 38)
-local delBtn = makeButton(left, "그룹 삭제", 124)
-delBtn:SetPoint("BOTTOM", 0, 12)
-local statusCheck = makeCheck(left, "상태창 표시")
-statusCheck:SetPoint("BOTTOMLEFT", 6, 90)
-local logBtn = makeButton(left, "기능 확인: 꺼짐", 124)
-logBtn:SetPoint("BOTTOM", 0, 116)
-logBtn:SetScript("OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:SetText("기능 확인")
-    GameTooltip:AddLine("켜 두면 아이콘을 연타할 때 시전된 스킬과", 1, 1, 1)
-    GameTooltip:AddLine("1번부터 다시 시작된 순간을 채팅창에 기록합니다.", 1, 1, 1)
-    GameTooltip:Show()
-end)
-logBtn:SetScript("OnLeave", function(self)
-    GameTooltip:Hide()
-    self:SetActive(self.active)
-end)
-
-local function refreshLogBtn()
-    logBtn:SetActive(DB.logOn and true or false)
-    logBtn.text:SetText(DB.logOn and "기능 확인: 켜짐" or "기능 확인: 꺼짐")
+-- (0.20.0) [그룹] 화면에 알리기. 화면이 UI.Hook(이름, 함수)로 걸어 둠. 없으면 아무것도 안 함
+--   "refresh" = 자료가 바뀜, "status" = 상태 줄 글이 바뀜, "cooldown" = 재사용 대기시간이 바뀜
+local hooks = {}
+local function notify(what, ...)
+    local fn = hooks[what]
+    if fn then pcall(fn, ...) end
 end
 
 function F.ToggleLog()
     DB.logOn = not DB.logOn
-    refreshLogBtn()
     out(DB.logOn and "기능 확인 |cff4db8e0켜짐|r - 시전된 스킬을 채팅창에 기록합니다." or "기능 확인 꺼짐")
+    notify("refresh")
 end
-logBtn:SetScript("OnClick", function() F.ToggleLog() end)
 
--- 우측: 그룹 설정
-local right = CreateFrame("Frame", nil, F)
-right:SetPoint("TOPLEFT", left, "TOPRIGHT", 12, 0)
-right:SetPoint("BOTTOMRIGHT", -10, 10)
+-- 상태 줄 글 (예전 창 아래 글). 화면에는 보이지 않고, [그룹] 화면이 UI.Status()로 읽어 보여 줌
+local statusText = Txt(F, 11)
+statusText:Hide()
+local statusColor = { C_ACCENT_HI[1], C_ACCENT_HI[2], C_ACCENT_HI[3] }
 
-local nameLabel = Txt(right, 13, true)
-nameLabel:SetPoint("TOPLEFT", 0, -6)
-nameLabel:SetText("그룹 이름")
-local nameEdit = makeEdit(right, 160, 12)
-nameEdit:SetPoint("LEFT", nameLabel, "RIGHT", 10, 0)
+function F.RefreshMoveBtn() notify("refresh") end
 
-local iconBtn = CreateFrame("Button", nil, right, "BackdropTemplate")
-iconBtn:SetSize(40, 40)
-iconBtn:SetPoint("TOPLEFT", 0, -36)
-flat(iconBtn, { 0, 0, 0 })
-iconBtn.tex = iconBtn:CreateTexture(nil, "ARTWORK")
-iconBtn.tex:SetPoint("TOPLEFT", 2, -2)
-iconBtn.tex:SetPoint("BOTTOMRIGHT", -2, 2)
-local iconHint = Txt(right, 11, false, true)
-iconHint:SetPoint("TOP", iconBtn, "BOTTOM", 0, -2)
-iconHint:SetText("아이콘")
-
-local macroLabel = Txt(right, 13, true)
-macroLabel:SetPoint("TOPLEFT", iconBtn, "TOPRIGHT", 12, -2)
-macroLabel:SetText("아이콘 이름 (매크로 이름)")
-local macroEdit = makeEdit(right, 160, 16)
-macroEdit:SetPoint("TOPLEFT", macroLabel, "BOTTOMLEFT", 0, -4)
-
--- 슬롯 영역
-local slotArea = CreateFrame("Frame", nil, right, "BackdropTemplate")
-slotArea:SetPoint("TOPLEFT", 0, -114)
-slotArea:SetSize(428, 268)
-flat(slotArea, C_PANEL)
-
-local slotHelp = Txt(right, 11, false, true)
-slotHelp:SetPoint("BOTTOMLEFT", slotArea, "TOPLEFT", 0, 3)
-slotHelp:SetText("주문책에서 스킬을 끌어다 놓기 · 칸끼리 끌어서 순서 바꾸기 · 우클릭으로 비우기")
-
-local plusBtn = makeButton(right, "+", 26)
-plusBtn:SetPoint("TOPLEFT", slotArea, "BOTTOMLEFT", 0, -6)
-local minusBtn = makeButton(right, "-", 26)
-minusBtn:SetPoint("LEFT", plusBtn, "RIGHT", 4, 0)
-local slotCount = Txt(right, 11, false, true)
-slotCount:SetPoint("LEFT", minusBtn, "RIGHT", 8, 0)
-
--- 평타 / 대상 변경
-local atkCheck = makeCheck(right, "기본 공격(평타) 사용")
-atkCheck:SetPoint("TOPLEFT", plusBtn, "BOTTOMLEFT", -2, -10)
-
-local modeDesc = Txt(right, 11, false, true)
-modeDesc:SetPoint("TOPLEFT", atkCheck, "BOTTOMLEFT", 2, -8)
-modeDesc:SetWidth(428)
-modeDesc:SetJustifyH("LEFT")
-
--- 저장
-local saveBtn = makeButton(right, "저장 / 아이콘 생성", 150, 26, true)
-saveBtn:SetPoint("BOTTOMLEFT", 0, 0)
-local pickBtn = makeButton(right, "아이콘 꺼내기", 100, 26)
-pickBtn:SetPoint("LEFT", saveBtn, "RIGHT", 6, 0)
-local moveBtn = makeButton(right, "조건부 아이콘 위치", 130, 26)
-moveBtn:SetPoint("LEFT", pickBtn, "RIGHT", 6, 0)
-moveBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-moveBtn:SetScript("OnClick", function(_, btn)
-    if btn == "RightButton" then F.ResetCondPos() return end
-    F.SetMoving(not F.IsMoving())
-end)
-moveBtn:SetScript("OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:SetText("조건부 아이콘 위치")
-    GameTooltip:AddLine("왼쪽 클릭: 위치 바꾸기 시작 / 끝내기", 1, 1, 1)
-    GameTooltip:AddLine("하늘색 상자를 끌어서 원하는 곳에 놓으세요.", 1, 1, 1)
-    GameTooltip:AddLine("오른쪽 클릭: 처음 위치로 되돌리기", 1, 1, 1)
-    GameTooltip:Show()
-end)
-moveBtn:SetScript("OnLeave", function(self)
-    GameTooltip:Hide()
-    self:SetActive(self.active)
-end)
-function F.RefreshMoveBtn()
-    local on = F.IsMoving and F.IsMoving()
-    moveBtn:SetActive(on and true or false)
-    moveBtn.text:SetText(on and "위치 저장 (완료)" or "조건부 아이콘 위치")
-end
-local statusText = Txt(right, 11)
-statusText:SetPoint("BOTTOMLEFT", saveBtn, "TOPLEFT", 0, 6)
-statusText:SetWidth(428)
-statusText:SetJustifyH("LEFT")
 
 local function G() return DB.groups[selected] end
 
 local function setStatus(msg, r, g, b)
+    statusColor = { r or C_ACCENT_HI[1], g or C_ACCENT_HI[2], b or C_ACCENT_HI[3] }
     statusText:SetText(msg or "")
-    statusText:SetTextColor(r or C_ACCENT_HI[1], g or C_ACCENT_HI[2], b or C_ACCENT_HI[3])
+    statusText:SetTextColor(statusColor[1], statusColor[2], statusColor[3])
+    notify("status", msg, statusColor)
 end
 
--- kind: "name"(이름/아이콘), "adv"(상세옵션 편집), nil(기본 설정: 슬롯·평타·조건)
+-- kind: "name"(이름/아이콘), "adv"(글 편집), nil(기본 설정: 슬롯·평타·조건)
 local function markDirty(kind)
     local g = G()
     if g then
         g.dirty = true
         if g.custom and kind ~= "name" and kind ~= "adv" then
-            g.linesBackup = g.lines
+            g.linesBackup, g.linesBackupVerbatim = g.lines, g.verbatim
             g.custom, g.lines = nil, nil
-            out("기본 설정이 바뀌어 이 그룹의 상세옵션 내용을 기본 설정으로 다시 만들었어요. [상세옵션]의 '이전 상세 내용 복원'으로 되돌릴 수 있어요.")
+            out("슬롯 설정이 바뀌어 이 그룹의 글을 슬롯 방식으로 다시 만들었어요. [그룹] 화면의 [예전 글로 되돌리기]로 되돌릴 수 있어요.")
         end
     end
-    setStatus("변경 사항이 있어요. [저장 / 아이콘 생성]을 눌러야 퀵슬롯 아이콘에 반영됩니다.")
+    setStatus("변경 사항이 있어요. [저장]을 눌러야 퀵슬롯 아이콘에 반영됩니다.")
+end
+
+-- (0.16.1) 게임 매크로 창에서 손본 내용 감지.
+-- 기준: 마지막으로 이 애드온이 넣고 다시 읽은 글(g.appliedBody). 없으면(예전 판에서 저장) newBody와 비교.
+-- 다르면 지금 게임 쪽 글을 돌려줌.
+local function gameDrift(g, newBody)
+    if not g or not g.savedMacro then return nil end
+    local idx = GetMacroIndexByName(g.savedMacro)
+    if not idx or idx == 0 then return nil end
+    local _, _, cur = GetMacroInfo(idx)
+    if type(cur) ~= "string" then return nil end
+    local c = normBody(cur)
+    if g.appliedBody and c == normBody(g.appliedBody) then return nil end
+    if newBody and c == normBody(newBody) then return nil end
+    return cur
+end
+
+
+-- (0.20.0) 게임 쪽 글을 그룹으로 가져옴(적힌 그대로 저장 방식). 예전 글은 linesBackup(되돌리기) + linesV1(보관)
+local function importGame(g, cur)
+    local lines = {}
+    for l in (normBody(cur) .. "\n"):gmatch("(.-)\n") do lines[#lines + 1] = l end
+    if g.custom and g.lines then g.linesV1 = copyTable(g.lines) end
+    if g.custom then g.linesBackup, g.linesBackupVerbatim = g.lines, g.verbatim end
+    g.custom, g.verbatim, g.lines = true, true, lines
+    g.appliedBody = cur
+    g.dirty = nil
 end
 
 ------------------------------------------------------------
--- 슬롯
+-- 슬롯 (화면은 UI/GroupPage.lua. 여기는 자료 바꾸기만)
 ------------------------------------------------------------
-local slots = {}
 local dragSrc, dragId
 
 local function cursorSpell()
@@ -725,12 +657,12 @@ local function cursorSpell()
     if t == "spell" then return c or a end
 end
 
-local function slotDrop(self)
+-- i번 칸에 커서의 주문 넣기. 칸끼리 끌어 놓으면 두 칸 자리 바꿈
+local function slotDrop(i)
     local g = G()
-    if not g or InCombatLockdown() then return end
+    if not g or InCombatLockdown() or not g.slots[i] then return false end
     local id = cursorSpell()
-    if not id then return end
-    local i = self.index
+    if not id then return false end
     if dragSrc and dragId == id and dragSrc ~= i then
         g.slots[dragSrc] = g.slots[i] or 0
         if g.conds then g.conds[dragSrc], g.conds[i] = g.conds[i], g.conds[dragSrc] end
@@ -738,6 +670,70 @@ local function slotDrop(self)
     g.slots[i] = id
     dragSrc, dragId = nil, nil
     ClearCursor()
+    markDirty()
+    F.Refresh()
+    return true
+end
+
+-- i번 칸의 주문을 커서에 올림(다른 칸에 놓으면 자리 바꿈)
+local function slotPickup(i)
+    local g = G()
+    local id = g and g.slots[i]
+    if not id or id == 0 or InCombatLockdown() then return end
+    dragSrc, dragId = i, id
+    if C_Spell.PickupSpell then C_Spell.PickupSpell(id) elseif PickupSpell then PickupSpell(id) end
+end
+
+-- i번 칸 비우기 (조건 키도 지움)
+local function slotClear(i)
+    local g = G()
+    if not g or InCombatLockdown() or not g.slots[i] then return end
+    g.slots[i] = 0
+    if g.conds then g.conds[i] = nil end
+    markDirty()
+    F.Refresh()
+end
+
+-- i번 칸의 조건 키: 순서 → Shift → Ctrl → Alt → 순서 (다른 칸이 쓰는 키는 건너뜀)
+--   조건 키가 붙은 스킬은 순서에서 빠지고, 그 키+퀵슬롯 또는 화면의 조건부 아이콘으로 씀(그룹당 3개)
+local function cycleCond(i)
+    local g = G()
+    if not g or InCombatLockdown() then return end
+    local id = g.slots[i]
+    if not id or id == 0 then return end
+    g.conds = g.conds or {}
+    local cur = g.conds[i]
+    local used = {}
+    for k, m in pairs(g.conds) do if k ~= i then used[m] = true end end
+    local start = 0
+    for k, m in ipairs(MOD_ORDER) do if m == cur then start = k end end
+    local nextMod
+    for k = start + 1, #MOD_ORDER do
+        if not used[MOD_ORDER[k]] then nextMod = MOD_ORDER[k] break end
+    end
+    if not cur and not nextMod then
+        out("조건부 스킬은 그룹당 3개(Shift, Ctrl, Alt)까지예요.")
+        return
+    end
+    g.conds[i] = nextMod
+    if not next(g.conds) then g.conds = nil end
+    markDirty()
+    F.Refresh()
+end
+
+local function addSlot()
+    local g = G()
+    if not g or InCombatLockdown() or #g.slots >= MAX_SLOTS then return end
+    g.slots[#g.slots + 1] = 0
+    markDirty()
+    F.Refresh()
+end
+
+local function removeSlot()
+    local g = G()
+    if not g or InCombatLockdown() or #g.slots <= 1 then return end
+    if g.conds then g.conds[#g.slots] = nil end
+    g.slots[#g.slots] = nil
     markDirty()
     F.Refresh()
 end
@@ -756,136 +752,6 @@ local function updateCooldown(cd, id)
     end
 end
 
-local function makeSlot(i)
-    local s = CreateFrame("Button", nil, slotArea, "BackdropTemplate")
-    s:SetSize(80, 124)
-    local row = math.floor((i - 1) / SLOTS_PER_ROW)
-    local col = (i - 1) % SLOTS_PER_ROW
-    s:SetPoint("TOPLEFT", 8 + col * 83, -8 - row * 128)
-    s.index = i
-    s:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    s:RegisterForDrag("LeftButton")
-
-    s.num = Txt(s, 11, true)
-    s.num:SetPoint("TOPLEFT", 2, -1)
-
-    s.iconFrame = CreateFrame("Frame", nil, s, "BackdropTemplate")
-    s.iconFrame:SetSize(42, 42)
-    s.iconFrame:SetPoint("TOP", 0, -12)
-    flat(s.iconFrame, { 0, 0, 0 })
-    s.icon = s.iconFrame:CreateTexture(nil, "ARTWORK")
-    s.icon:SetPoint("TOPLEFT", 2, -2)
-    s.icon:SetPoint("BOTTOMRIGHT", -2, 2)
-    s.cd = CreateFrame("Cooldown", nil, s.iconFrame, "CooldownFrameTemplate")
-    s.cd:SetAllPoints(s.icon)
-    s.plus = Txt(s.iconFrame, 18, true, true)
-    s.plus:SetPoint("CENTER")
-    s.plus:SetText("+")
-
-    s.name = Txt(s, 11)
-    s.name:SetPoint("TOP", s.iconFrame, "BOTTOM", 0, -3)
-    s.name:SetWidth(78)
-    s.name:SetWordWrap(false)
-    s.info = Txt(s, 11, false, true)
-    s.info:SetPoint("TOP", s.name, "BOTTOM", 0, -2)
-    s.info:SetWidth(78)
-    s.info:SetWordWrap(false)
-    s.cond = makeCheck(s, "조건부")
-    s.cond:SetPoint("BOTTOMLEFT", 8, 22)
-    s.cond.label:SetFontObject(GameFontHighlightSmall)
-    SetF(s.cond.label, 11)
-    s.cond.label:SetTextColor(C_MUTED[1], C_MUTED[2], C_MUTED[3])
-    s.cond:SetScript("OnClick", function(self)
-        local g = G()
-        if not g or InCombatLockdown() then self:SetChecked(g and isCond(g, i)) return end
-        g.conds = g.conds or {}
-        if self:GetChecked() then
-            local m = freeMod(g, i)
-            if not m then
-                self:SetChecked(false)
-                out("조건부 스킬은 그룹당 3개(Shift, Ctrl, Alt)까지예요.")
-                return
-            end
-            g.conds[i] = m
-        else
-            g.conds[i] = nil
-        end
-        markDirty()
-        F.Refresh()
-    end)
-    s.modBtn = makeButton(s, "Shift", 64, 17)
-    s.modBtn:SetPoint("BOTTOM", 0, 3)
-    s.modBtn:SetScript("OnClick", function()
-        local g = G()
-        if not g or InCombatLockdown() or not isCond(g, i) then return end
-        -- 다른 조건부 스킬이 쓰지 않는 다음 키로
-        local cur = g.conds[i]
-        local used = {}
-        for k, m in pairs(g.conds) do if k ~= i then used[m] = true end end
-        local start
-        for k, m in ipairs(MOD_ORDER) do if m == cur then start = k end end
-        for step = 1, #MOD_ORDER do
-            local m = MOD_ORDER[((start or 0) + step - 1) % #MOD_ORDER + 1]
-            if not used[m] then g.conds[i] = m break end
-        end
-        markDirty()
-        F.Refresh()
-    end)
-    s.modBtn:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText("이 조건부 스킬의 키")
-        GameTooltip:AddLine("누를 때마다 다른 조건부 스킬이 쓰지 않는 키로 바뀝니다.", 1, 1, 1)
-        GameTooltip:AddLine("Shift+숫자는 기본 설정에서 액션바 페이지 넘기기라", 1, 0.82, 0)
-        GameTooltip:AddLine("숫자키 퀵슬롯이라면 Ctrl이나 Alt를 추천합니다.", 1, 0.82, 0)
-        GameTooltip:Show()
-    end)
-    s.modBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    s.cond:HookScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText("조건부 스킬 (그룹당 3개까지)")
-        GameTooltip:AddLine("순서에서 빠지고, 쓸 수 있을 때 화면에 아이콘이 뜹니다.", 1, 1, 1)
-        GameTooltip:AddLine("정한 키(Shift/Ctrl/Alt)+퀵슬롯 또는 화면 아이콘 클릭으로 사용", 1, 1, 1)
-        GameTooltip:Show()
-    end)
-    s.cond:HookScript("OnLeave", function() GameTooltip:Hide() end)
-
-    s:SetScript("OnReceiveDrag", slotDrop)
-    s:SetScript("OnClick", function(self, button)
-        if button == "RightButton" then
-            local g = G()
-            if g and not InCombatLockdown() then
-                g.slots[self.index] = 0
-                if g.conds then g.conds[self.index] = nil end
-                markDirty()
-                F.Refresh()
-            end
-        else
-            slotDrop(self)
-        end
-    end)
-    s:SetScript("OnDragStart", function(self)
-        local g = G()
-        local id = g and g.slots[self.index]
-        if not id or id == 0 or InCombatLockdown() then return end
-        dragSrc, dragId = self.index, id
-        if C_Spell.PickupSpell then C_Spell.PickupSpell(id) elseif PickupSpell then PickupSpell(id) end
-    end)
-    s:SetScript("OnEnter", function(self)
-        local g = G()
-        local id = g and g.slots[self.index]
-        if id and id ~= 0 then
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetSpellByID(id)
-            GameTooltip:Show()
-        end
-    end)
-    s:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    slots[i] = s
-    return s
-end
-
-for i = 1, MAX_SLOTS do makeSlot(i) end
-
 local function slotInfo(id)
     local cdMS, gcdMS
     if GetSpellBaseCooldown then cdMS, gcdMS = GetSpellBaseCooldown(id) end
@@ -900,94 +766,15 @@ local function slotInfo(id)
     return cdText .. " · " .. gcdText
 end
 
-local function refreshSlots()
-    local g = G()
-    for i = 1, MAX_SLOTS do
-        local s = slots[i]
-        if g and i <= #g.slots then
-            s:Show()
-            local id = g.slots[i]
-            s.num:SetText(i)
-            if id and id ~= 0 then
-                setTex(s.icon, spellIcon(id))
-                s.icon:Show()
-                s.plus:Hide()
-                s.name:SetText(spellName(id) or "?")
-                s.info:SetText(slotInfo(id))
-                local known = true
-                if IsPlayerSpell then
-                    local ok, r = pcall(IsPlayerSpell, id)
-                    if ok and r == false then known = false end
-                end
-                s.icon:SetDesaturated(not known)
-                s.cond:Show()
-                s.cond:SetChecked(isCond(g, i))
-                s.modBtn:SetShown(isCond(g, i))
-                if isCond(g, i) then
-                    s.modBtn.text:SetText(MOD_LABEL[g.conds[i]] .. " 키")
-                    s.num:SetText("|cff4db8e0조건|r")
-                elseif isFreeSpell(id) then
-                    s.num:SetText("|cff9fd86b매번|r")
-                else
-                    s.num:SetText(tostring(i))
-                end
-                updateCooldown(s.cd, id)
-            else
-                s.icon:Hide()
-                s.plus:Show()
-                s.name:SetText("|cff666666빈 칸|r")
-                s.info:SetText("")
-                s.cd:Clear()
-                s.cond:Hide()
-                s.modBtn:Hide()
-            end
-        else
-            s:Hide()
-        end
-    end
-    if g then slotCount:SetText(("슬롯 %d / %d"):format(#g.slots, MAX_SLOTS)) end
-end
-
 ------------------------------------------------------------
--- 새로고침
+-- 새로고침 · 상태
 ------------------------------------------------------------
-local function refreshGroups()
-    for i, g in ipairs(DB.groups) do
-        local b = groupBtns[i]
-        if not b then
-            b = makeButton(left, "", 124, 24)
-            b:SetPoint("TOP", 0, -28 - (i - 1) * 28)
-            b:SetScript("OnClick", function(self)
-                selected = self.index
-                F.Refresh()
-            end)
-            groupBtns[i] = b
-        end
-        b.index = i
-        b.text:SetText(g.name)
-        b:SetActive(i == selected)
-        b:Show()
-    end
-    for i = #DB.groups + 1, #groupBtns do groupBtns[i]:Hide() end
-    addBtn:SetUsable(#DB.groups < 10)
-    delBtn:SetUsable(#DB.groups > 1)
-end
-
-function F.Refresh()
-    if not DB then return end
-    if selected > #DB.groups then selected = #DB.groups end
-    local g = G()
-    refreshGroups()
-    if not nameEdit:HasFocus() then nameEdit:SetText(g.name) end
-    if not macroEdit:HasFocus() then macroEdit:SetText(g.macroName) end
-    local firstIcon
-    for _, id in ipairs(g.slots) do
-        if id ~= 0 then firstIcon = spellIcon(id) break end
-    end
-    setTex(iconBtn.tex, g.icon or firstIcon or DEFAULT_ICON)
-    refreshSlots()
-    atkCheck:SetChecked(g.attack)
+-- 그룹 설명 글 (예전 창 아래 설명과 같음)
+local function describe(g)
     local body = buildBody(g)
+    if g.custom then
+        return ("글로 적힌 그룹이에요(적힌 그대로 저장). 글은 [글로 고치기]에서 고쳐요.\n매크로 글자 수: %d / %d"):format(macroLen(body), MACRO_LIMIT)
+    end
     local conds = condList(g)
     local condLine = ""
     if #conds > 0 then
@@ -1001,93 +788,145 @@ function F.Refresh()
         for k, f in ipairs(free) do fn[k] = f.name end
         condLine = condLine .. "|cff9fd86b매번 시도 [" .. table.concat(fn, ", ") .. "]: GCD 없는 쿨 스킬이라 순서에서 빼고 매번 함께 시도|r\n"
     end
-    modeDesc:SetText(("%s대상이 바뀌거나 전투가 끝나면 1번부터 다시 시작합니다. 쿨타임이 남은 스킬은 돌아올 때까지 기다립니다.\n매크로 글자 수: %d / %d (한글은 1글자에 3칸)"):format(condLine, #body, MACRO_LIMIT))
-    statusCheck:SetChecked(DB.showStatus)
-    refreshLogBtn()
-    refreshStatus()
-    plusBtn:SetUsable(#g.slots < MAX_SLOTS)
-    minusBtn:SetUsable(#g.slots > 1)
+    return ("%s대상이 바뀌거나 전투가 끝나면 1번부터 다시 시작합니다. 쿨타임이 남은 스킬은 돌아올 때까지 기다립니다.\n매크로 글자 수: %d / %d"):format(condLine, macroLen(body), MACRO_LIMIT)
+end
+
+-- 그룹 상태 → 키("dirty"/"drift"/"saved"/"new"), 상태 줄 글, 색
+local function groupState(g, body)
     if g.dirty then
-        setStatus("변경 사항이 있어요. [저장 / 아이콘 생성]을 눌러야 퀵슬롯 아이콘에 반영됩니다.")
+        return "dirty", "변경 사항이 있어요. [저장]을 눌러야 퀵슬롯 아이콘에 반영됩니다.", { C_ACCENT_HI[1], C_ACCENT_HI[2], C_ACCENT_HI[3] }
+    elseif g.savedMacro and gameDrift(g, body or buildBody(g)) then
+        return "drift", "게임 매크로 창에서 [" .. g.savedMacro .. "] 내용이 바뀌어 있어요. 저장하면 덮어쓰기 전에 먼저 물어봐요.", { 0.90, 0.75, 0.20 }
     elseif g.savedMacro then
-        setStatus("저장됨: 퀵슬롯의 [" .. g.savedMacro .. "] 아이콘을 연타하면 실행됩니다.", 0.45, 0.85, 0.55)
-    else
-        setStatus("스킬을 등록하고 [저장 / 아이콘 생성]을 눌러 주세요.", C_MUTED[1], C_MUTED[2], C_MUTED[3])
+        return "saved", "저장됨: 퀵슬롯의 [" .. g.savedMacro .. "] 아이콘을 연타하면 실행됩니다.", { 0.45, 0.85, 0.55 }
     end
+    return "new", "스킬을 등록하고 [저장]을 눌러 주세요.", { C_MUTED[1], C_MUTED[2], C_MUTED[3] }
+end
+
+function F.Refresh()
+    if not DB then return end
+    if selected > #DB.groups then selected = #DB.groups end
+    if selected < 1 then selected = 1 end
+    local g = G()
+    refreshStatus()
+    if g then
+        local _, msg, c = groupState(g)
+        setStatus(msg, c[1], c[2], c[3])
+    end
+    notify("refresh")
 end
 
 ------------------------------------------------------------
--- 입력 처리
+-- 그룹 바꾸기 ([그룹] 화면 단추가 부름)
 ------------------------------------------------------------
-nameEdit:SetScript("OnTextChanged", function(self, user)
-    if not user then return end
+local function selectGroup(i)
+    if DB and DB.groups[i] then selected = i end
+    F.Refresh()
+end
+
+local function setName(t)
     local g = G()
-    local t = strtrim(self:GetText())
-    if t ~= "" then g.name = t refreshGroups() end
-end)
-nameEdit:HookScript("OnEditFocusLost", function() F.Refresh() end)
+    t = strtrim(t or "")
+    if g and t ~= "" then g.name = t end
+    F.Refresh()
+end
 
-macroEdit:SetScript("OnTextChanged", function(self, user)
-    if not user then return end
-    G().macroName = strtrim(self:GetText())
+local function setMacroName(t)
+    local g = G()
+    if not g then return end
+    g.macroName = strtrim(t or "")
     markDirty("name")
-end)
+    F.Refresh()
+end
 
-atkCheck:SetScript("OnClick", function(self)
-    G().attack = self:GetChecked() and true or false
+local function setAttack(on)
+    local g = G()
+    if not g or InCombatLockdown() then return end
+    g.attack = on and true or false
     markDirty()
     F.Refresh()
-end)
+end
 
-plusBtn:SetScript("OnClick", function()
+local function setIcon(v)
     local g = G()
-    if #g.slots < MAX_SLOTS then g.slots[#g.slots + 1] = 0 markDirty() F.Refresh() end
-end)
-minusBtn:SetScript("OnClick", function()
-    local g = G()
-    if #g.slots > 1 then
-        if g.conds then g.conds[#g.slots] = nil end
-        g.slots[#g.slots] = nil
-        markDirty()
-        F.Refresh()
-    end
-end)
+    if not g then return end
+    g.icon = v
+    markDirty("name")
+    F.Refresh()
+end
 
-addBtn:SetScript("OnClick", function()
-    if #DB.groups >= 10 then return end
+local function addGroup()
+    if #DB.groups >= 10 then out("그룹은 최대 10개까지 만들 수 있어요.") return end
     DB.groups[#DB.groups + 1] = newGroup(#DB.groups + 1)
     selected = #DB.groups
     F.Refresh()
-end)
+end
 
-dupBtn:SetScript("OnClick", function()
+local function dupGroup()
     if #DB.groups >= 10 then out("그룹은 최대 10개까지 만들 수 있어요.") return end
     local c = copyTable(G())
     c.id = DB.nextId
     DB.nextId = DB.nextId + 1
-    if strlenutf8(c.name) <= 9 then c.name = c.name .. " 복사" end
+    if macroLen(c.name) <= 9 then c.name = c.name .. " 복사" end
     c.macroName = "로테" .. c.id
     c.savedMacro = nil
+    c.appliedBody = nil
     c.dirty = true
     DB.groups[#DB.groups + 1] = c
     selected = #DB.groups
     F.Refresh()
-end)
+end
+
+-- 글로 적힌 그룹 → 슬롯 방식으로 (지금 글은 백업해 두고 [예전 글로 되돌리기]로 돌림)
+local function toBasic()
+    local g = G()
+    if not g or not g.custom or InCombatLockdown() then return end
+    g.linesBackup, g.linesBackupVerbatim = g.lines, g.verbatim
+    g.custom, g.lines, g.verbatim = nil, nil, nil
+    g.dirty = true
+    out("[" .. g.name .. "] 슬롯 방식으로 바꿨어요. 예전 글은 [예전 글로 되돌리기]로 돌릴 수 있어요.")
+    F.Refresh()
+end
+
+-- 백업해 둔 글과 지금 내용을 맞바꿈 (지금이 슬롯 방식이면 슬롯은 그대로 남아 [슬롯 방식으로]로 다시 돌아감)
+local function restoreOld()
+    local g = G()
+    if not g or not g.linesBackup or InCombatLockdown() then return end
+    local curLines, curVerb = nil, nil
+    if g.custom then curLines, curVerb = g.lines, g.verbatim end
+    g.custom, g.lines, g.verbatim = true, g.linesBackup, g.linesBackupVerbatim
+    g.linesBackup, g.linesBackupVerbatim = curLines, curVerb
+    g.dirty = true
+    out("[" .. g.name .. "] 예전 글로 되돌렸어요. [저장]을 눌러야 퀵슬롯 아이콘에 반영됩니다.")
+    F.Refresh()
+end
+
+local function setShowStatus(on)
+    DB.showStatus = on and true or false
+    refreshStatus()
+    notify("refresh")
+end
+
 
 StaticPopupDialogs["ROTAKEY_DELETE"] = {
     text = "[%s] 그룹을 삭제할까요?\n퀵슬롯 아이콘(매크로)도 함께 삭제됩니다.",
     button1 = "삭제",
     button2 = "취소",
-    OnAccept = function()
+    OnAccept = function(_, data)
         if InCombatLockdown() then out("전투 중에는 삭제할 수 없어요.") return end
-        local g = G()
+        -- (0.16.1) 창을 연 순간의 그룹을 지움. 그 사이 다른 그룹을 골라도 엉뚱한 그룹을 지우지 않음
+        local pos
+        for i, o in ipairs(DB.groups) do if o == data then pos = i end end
+        if not pos or #DB.groups <= 1 then return end
+        local g = DB.groups[pos]
         if g.savedMacro then
             local idx = GetMacroIndexByName(g.savedMacro)
             if idx and idx > 0 then DeleteMacro(idx) end
         end
-        table.remove(DB.groups, selected)
+        table.remove(DB.groups, pos)
+        if selected >= pos then selected = selected - 1 end
         if F.ApplyAllCond then F.ApplyAllCond() end
-        selected = math.max(1, selected - 1)
+        selected = math.min(math.max(1, selected), #DB.groups)
         F.Refresh()
     end,
     timeout = 0,
@@ -1095,15 +934,51 @@ StaticPopupDialogs["ROTAKEY_DELETE"] = {
     hideOnEscape = true,
 }
 
-delBtn:SetScript("OnClick", function()
-    if #DB.groups <= 1 then return end
-    StaticPopup_Show("ROTAKEY_DELETE", G().name)
-end)
+local function askDelete()
+    if #DB.groups <= 1 then out("그룹이 하나뿐이라 지울 수 없어요.") return end
+    StaticPopup_Show("ROTAKEY_DELETE", G().name, nil, G())
+end
 
 ------------------------------------------------------------
 -- 저장 / 아이콘 생성
 ------------------------------------------------------------
-local function saveGroup()
+local saveGroup -- 아래 확인 창에서 다시 부름
+
+-- (0.16.1) 게임 쪽 내용이 바뀌었을 때 묻는 창. data = { g = 그룹, cur = 게임 쪽 글 }
+local function findGroup(g)
+    for i, o in ipairs(DB.groups) do if o == g then return i end end
+end
+StaticPopupDialogs["ROTAKEY_DRIFT"] = {
+    text = "게임에 있는 [%s] 매크로가 이 애드온이 마지막으로 넣은 내용(또는 저장하려는 내용)과 달라요. 게임 매크로 창에서 고쳤을 수 있어요.\n\n지금 게임 쪽 내용:\n%s\n\n[덮어쓰기]: 이 애드온 내용으로 바꿈(게임 쪽 글은 백업)\n[게임 쪽 가져오기]: 게임 쪽 글을 이 그룹 글로 가져옴",
+    button1 = "덮어쓰기",
+    button2 = "취소",
+    button3 = "게임 쪽 가져오기",
+    OnAccept = function(_, data)
+        local pos = data and findGroup(data.g)
+        if not pos then return end
+        selected = pos
+        saveGroup(true)
+    end,
+    OnAlt = function(_, data)
+        local pos = data and findGroup(data.g)
+        if not pos then return end
+        local g = data.g
+        local lines = {}
+        for l in (normBody(data.cur) .. "\n"):gmatch("(.-)\n") do lines[#lines + 1] = l end
+        if g.custom then g.linesBackup, g.linesBackupVerbatim = g.lines, g.verbatim end
+        g.custom, g.verbatim, g.lines = true, true, lines
+        g.appliedBody = data.cur
+        g.dirty = nil
+        selected = pos
+        out("[" .. (g.savedMacro or g.name) .. "] 게임 쪽 내용을 가져왔어요. 이 그룹은 이제 적힌 그대로 저장돼요(줄 합치기 없음). 예전 내용은 [그룹] 화면의 [예전 글로 되돌리기]로 되돌릴 수 있어요.")
+        F.Refresh()
+    end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+}
+
+saveGroup = function(force)
     if InCombatLockdown() then setStatus("전투 중에는 저장할 수 없어요. 전투가 끝난 뒤 눌러 주세요.", 0.90, 0.35, 0.32) return end
     local g = G()
     local spells = filledSpells(g)
@@ -1117,8 +992,8 @@ local function saveGroup()
         end
     end
     local body = buildBody(g)
-    if #body > MACRO_LIMIT then
-        setStatus(("매크로가 너무 길어요 (%d / %d). %s"):format(#body, MACRO_LIMIT, g.custom and "상세옵션에서 줄을 줄여 주세요." or "슬롯을 줄여 주세요."), 0.90, 0.35, 0.32)
+    if macroLen(body) > MACRO_LIMIT then
+        setStatus(("매크로가 너무 길어요 (%d / %d). %s"):format(macroLen(body), MACRO_LIMIT, g.custom and "[글로 고치기]에서 줄을 줄여 주세요." or "슬롯을 줄여 주세요."), 0.90, 0.35, 0.32)
         return
     end
     -- 내 것이 아닌 같은 이름의 매크로가 이미 있으면 덮어쓰지 않음
@@ -1129,6 +1004,14 @@ local function saveGroup()
     end
     local icon = g.icon or spells[1] and spellIcon(spells[1].id) or DEFAULT_ICON
     local idx = g.savedMacro and GetMacroIndexByName(g.savedMacro) or 0
+    -- (0.16.1) 게임 매크로 창에서 손본 내용이 있으면 말없이 덮어쓰지 않고 물어봄
+    local drift = gameDrift(g, body)
+    if drift and force ~= true then
+        setStatus("게임 매크로 창에서 바뀐 내용이 있어요. 창에서 덮어쓸지 골라 주세요.", 0.90, 0.75, 0.20)
+        StaticPopup_Show("ROTAKEY_DRIFT", g.savedMacro, normBody(drift), { g = g, cur = drift })
+        return
+    end
+    if drift then g.gameBackup = { t = time and time() or 0, body = drift } end
     local created = false
     local ok, err = pcall(function()
         if idx and idx > 0 then
@@ -1145,9 +1028,19 @@ local function saveGroup()
         return
     end
     g.savedMacro = mname
+    -- (0.16.1) 저장 뒤 다시 읽어 기준으로 삼음(다음 저장 때 손본 내용 감지용)
+    local _, _, readBack = GetMacroInfo(idx)
+    g.appliedBody = type(readBack) == "string" and readBack or body
+    local changed = normBody(g.appliedBody) ~= normBody(body)
     if F.ApplyAllCond then F.ApplyAllCond() end
     g.dirty = nil
     F.Refresh()
+    if changed then
+        setStatus("저장은 됐지만 게임에 들어간 글이 미리보기와 달라요(글자 수 한도에서 잘렸을 수 있음). 매크로 창에서 확인해 주세요.", 0.90, 0.75, 0.20)
+        out("게임에 들어간 글이 미리보기와 다릅니다. 글자 " .. macroLen(body) .. " → " .. macroLen(g.appliedBody))
+        if created then PickupMacro(idx) end
+        return
+    end
     if created then
         PickupMacro(idx)
         setStatus("커서에 [" .. mname .. "] 아이콘이 올라갔어요. 퀵슬롯 빈 칸에 놓아 주세요.", 0.45, 0.85, 0.55)
@@ -1155,9 +1048,8 @@ local function saveGroup()
         setStatus("저장됨: 퀵슬롯에 놓아 둔 [" .. mname .. "] 아이콘이 자동으로 갱신됐어요.", 0.45, 0.85, 0.55)
     end
 end
-saveBtn:SetScript("OnClick", saveGroup)
 
-pickBtn:SetScript("OnClick", function()
+local function pickupGroup()
     if InCombatLockdown() then return end
     local g = G()
     local idx = g.savedMacro and GetMacroIndexByName(g.savedMacro) or 0
@@ -1167,19 +1059,20 @@ pickBtn:SetScript("OnClick", function()
     else
         setStatus("아직 만들어진 아이콘이 없어요. 먼저 저장해 주세요.", 0.90, 0.35, 0.32)
     end
-end)
+end
+
 
 ------------------------------------------------------------
 -- 아이콘 선택 창
 ------------------------------------------------------------
 local ICON_COLS, ICON_ROWS = 10, 6
-local P = CreateFrame("Frame", "RotaKeyIconPicker", F, "BackdropTemplate")
+local P = CreateFrame("Frame", "RotaKeyIconPicker", UIParent, "BackdropTemplate")
 P:SetSize(10 + ICON_COLS * 38 + 6, 60 + ICON_ROWS * 38 + 40)
-P:SetPoint("TOPLEFT", F, "TOPRIGHT", 6, 0)
+P:SetPoint("CENTER")
 flat(P)
 accentLine(P)
 P:EnableMouse(true)
-P:SetFrameStrata("DIALOG")
+P:SetFrameStrata("FULLSCREEN_DIALOG")
 P:SetClampedToScreen(true)
 P:Hide()
 
@@ -1265,9 +1158,7 @@ for i = 1, ICON_COLS * ICON_ROWS do
     c.tex:SetPoint("TOPLEFT", 2, -2)
     c.tex:SetPoint("BOTTOMRIGHT", -2, 2)
     c:SetScript("OnClick", function(self)
-        G().icon = self.value
-        markDirty("name")
-        F.Refresh()
+        setIcon(self.value)
         refreshPicker()
     end)
     iconCells[i] = c
@@ -1278,25 +1169,35 @@ P:SetScript("OnMouseWheel", function(_, d) page = page - d refreshPicker() end)
 prevBtn:SetScript("OnClick", function() page = page - 1 refreshPicker() end)
 nextBtn:SetScript("OnClick", function() page = page + 1 refreshPicker() end)
 pAuto:SetScript("OnClick", function()
-    G().icon = nil
-    markDirty("name")
-    F.Refresh()
+    setIcon(nil)
     refreshPicker()
 end)
 
-iconBtn:SetScript("OnClick", function()
+
+-- (0.20.0) [그룹] 화면의 아이콘 단추가 부름. anchor 아래에 띄움(다시 누르면 닫힘)
+local function openPicker(anchor)
     if P:IsShown() then P:Hide() return end
     iconList = buildIconList()
     page = 1
     refreshPicker()
+    P:ClearAllPoints()
+    if anchor then P:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -4) else P:SetPoint("CENTER") end
     P:Show()
-end)
-iconBtn:SetScript("OnEnter", function(self)
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:SetText("클릭해서 아이콘 고르기")
-    GameTooltip:Show()
-end)
-iconBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+end
+
+-- (0.20.0) 그룹 화면 열기: 메인 창 성장 › 전투 매크로 › [그룹]. 코어(Kit)가 없으면 안내만
+local function openPage()
+    local ui = rawget(_G, "RotaKeyUI")
+    local ac = rawget(_G, "AzerothCompanion")
+    if ui and ui.pageOn and type(ac) == "table" and type(ac.OpenMain) == "function" then
+        local ok = pcall(ac.OpenMain, "growth", "macro", "groups")
+        if ok then return true end
+    end
+    out("그룹 편집은 아제로스 비서 메인 창(성장 › 전투 매크로 › 그룹)에서 해요. 아제로스 비서(AzerothCompanion)를 켜 주세요.")
+    return false
+end
+
+
 
 ------------------------------------------------------------
 -- 미니맵 버튼
@@ -1337,13 +1238,13 @@ mm:SetScript("OnClick", function(_, btn)
     if btn == "RightButton" then
         F.ToggleLog()
     else
-        F:SetShown(not F:IsShown())
+        openPage()
     end
 end)
 mm:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
     GameTooltip:SetText("매크로메이커")
-    GameTooltip:AddLine("왼쪽 클릭: 설정창 열기/닫기", 0.8, 0.8, 0.8)
+    GameTooltip:AddLine("왼쪽 클릭: 그룹 화면 열기", 0.8, 0.8, 0.8)
     GameTooltip:AddLine("오른쪽 클릭: 기능 확인 켜기/끄기", 0.8, 0.8, 0.8)
     GameTooltip:AddLine("드래그: 아이콘 위치 이동", 0.8, 0.8, 0.8)
     GameTooltip:AddLine("기능 확인: " .. (DB.logOn and "|cff4db8e0켜짐|r" or "꺼짐"), 0.8, 0.8, 0.8)
@@ -1389,7 +1290,7 @@ local function condButton(key)
         GameTooltip:SetText(self.gname or "조건부 스킬")
         GameTooltip:AddLine("클릭: 이 스킬 사용", 1, 1, 1)
         GameTooltip:AddLine((self.modLabel or "Shift") .. "+클릭: 사용하고 사이클을 1번부터", 1, 1, 1)
-        GameTooltip:AddLine("위치 변경: 설정창 [조건부 아이콘 위치] 버튼", 0.7, 0.7, 0.7)
+        GameTooltip:AddLine("위치 변경: [그룹] 화면 [조건부 아이콘 위치] 단추", 0.7, 0.7, 0.7)
         GameTooltip:Show()
     end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1523,7 +1424,7 @@ function F.SetMoving(on)
     end
     if moving and count == 0 then
         moving = false
-        out("조건부 스킬이 있는 저장된 그룹이 없어요. 슬롯에 [조건부]를 체크하고 저장해 주세요.")
+        out("조건부 스킬이 있는 저장된 그룹이 없어요. [그룹] 화면에서 칸 아래 단추로 조건 키(Shift·Ctrl·Alt)를 정하고 저장해 주세요.")
     end
     if F.RefreshMoveBtn then F.RefreshMoveBtn() end
 end
@@ -1705,19 +1606,10 @@ local function markReset(reason, why)
     for _, r in ipairs(rows) do r.active = nil end
 end
 
-statusCheck:SetScript("OnClick", function(self)
-    DB.showStatus = self:GetChecked() and true or false
-    refreshStatus()
-end)
 
 ------------------------------------------------------------
 -- 이벤트
 ------------------------------------------------------------
-F:SetScript("OnShow", function() F.Refresh() end)
-F:SetScript("OnHide", function()
-    P:Hide()
-    if F.IsMoving and F.IsMoving() then F.SetMoving(false) end
-end)
 
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("ADDON_LOADED")
@@ -1752,7 +1644,7 @@ ev:SetScript("OnEvent", function(_, e, a1, ...)
                 if g.mode == "continue" and g.savedMacro and not InCombatLockdown() then
                     local idx = GetMacroIndexByName(g.savedMacro)
                     local body = buildBody(g)
-                    if idx and idx > 0 and #body <= MACRO_LIMIT then
+                    if idx and idx > 0 and macroLen(body) <= MACRO_LIMIT then
                         local sp = filledSpells(g)
                         local icon = g.icon or (sp[1] and spellIcon(sp[1].id)) or DEFAULT_ICON
                         pcall(EditMacro, idx, g.savedMacro, icon, body)
@@ -1781,7 +1673,7 @@ ev:SetScript("OnEvent", function(_, e, a1, ...)
                 if g.conds and next(g.conds) and g.savedMacro and not InCombatLockdown() then
                     local idx = GetMacroIndexByName(g.savedMacro)
                     local body = buildBody(g)
-                    if idx and idx > 0 and #body <= MACRO_LIMIT then
+                    if idx and idx > 0 and macroLen(body) <= MACRO_LIMIT then
                         local sp = filledSpells(g)
                         local icon = g.icon or (sp[1] and spellIcon(sp[1].id)) or DEFAULT_ICON
                         pcall(EditMacro, idx, g.savedMacro, icon, body)
@@ -1789,6 +1681,24 @@ ev:SetScript("OnEvent", function(_, e, a1, ...)
                         g.dirty = true
                     end
                 end
+            end
+        end
+        -- (0.20.0) 게임 매크로 창에서 손봐 어긋난 그룹은 게임 글을 그대로 가져옴(이 캐릭터에서 한 번만).
+        --   예전 글은 백업([예전 글로 되돌리기]). 글로 적힌 그룹이나 이 애드온이 넣은 글을 아는 그룹만(잘못 판단 방지)
+        if not DB.mig020 and not InCombatLockdown() then
+            DB.mig020 = true
+            local moved = {}
+            for _, g in ipairs(DB.groups) do
+                if g.savedMacro and (g.custom or g.appliedBody) and not g.dirty then
+                    local cur = gameDrift(g, buildBody(g))
+                    if cur then
+                        importGame(g, cur)
+                        moved[#moved + 1] = g.name
+                    end
+                end
+            end
+            if #moved > 0 then
+                out("게임 매크로 창에서 고친 그룹 " .. #moved .. "개(" .. table.concat(moved, ", ") .. ")를 게임 글 그대로 가져왔어요. 예전 글은 [그룹] 화면 [예전 글로 되돌리기]로 돌릴 수 있어요.")
             end
         end
         applyAllCond()
@@ -1814,7 +1724,7 @@ ev:SetScript("OnEvent", function(_, e, a1, ...)
                 for _, g in ipairs(DB.groups) do
                     if g.savedMacro and g.custom and g.lines then
                         for k, line in ipairs(g.lines) do
-                            if line:find(n, 1, true) then where[#where + 1] = ("%s 상세 %d번 줄"):format(g.name, k) break end
+                            if line:find(n, 1, true) then where[#where + 1] = ("%s 글 %d번 줄"):format(g.name, k) break end
                         end
                     elseif g.savedMacro then
                         local list = seqSpells(g)
@@ -1854,13 +1764,7 @@ ev:SetScript("OnEvent", function(_, e, a1, ...)
     elseif e == "SPELL_ACTIVATION_OVERLAY_GLOW_SHOW" or e == "SPELL_ACTIVATION_OVERLAY_GLOW_HIDE" then
         if a1 and not isSecret(a1) then glowing[a1] = (e == "SPELL_ACTIVATION_OVERLAY_GLOW_SHOW") or nil end
     elseif e == "SPELL_UPDATE_COOLDOWN" then
-        if F:IsShown() then
-            local g = G()
-            for i = 1, MAX_SLOTS do
-                local s = slots[i]
-                if s:IsShown() then updateCooldown(s.cd, g.slots[i]) end
-            end
-        end
+        notify("cooldown")
     end
 end)
 
@@ -1882,8 +1786,9 @@ if UseAction then
 end
 
 -- 퀵클릭(QuickClick.lua)에서 같은 창과 디자인을 쓰기 위해 내보내기
+-- (0.20.0) [그룹] 화면(UI/GroupPage.lua)이 쓰는 자료·동작도 함께 내보냄
 RotaKeyUI = {
-    F = F, left = left, right = right, subTitle = subTitle,
+    F = F, subTitle = subTitle,
     Txt = Txt, SetF = SetF, flat = flat, makeButton = makeButton, makeCheck = makeCheck,
     makeEdit = makeEdit, iconTextButton = iconTextButton, setTex = setTex, out = out,
     C = { BG = C_BG, PANEL = C_PANEL, EDGE = C_EDGE, TEXT = C_TEXT, MUTED = C_MUTED, ACCENT = C_ACCENT, BTN = C_BTN },
@@ -1894,7 +1799,30 @@ RotaKeyUI = {
     markDirty = markDirty,
     setStatus = setStatus,
     MACRO_LIMIT = MACRO_LIMIT,
+    macroLen = macroLen,
     copyTable = copyTable,
+    -- (0.20.0) [그룹] 화면용
+    MAX_SLOTS = MAX_SLOTS, MOD_LABEL = MOD_LABEL, DEFAULT_ICON = DEFAULT_ICON,
+    Groups = function() return DB and DB.groups or {} end,
+    Selected = function() return selected end,
+    Select = selectGroup,
+    groupState = groupState, describe = describe, groupIcon = groupIcon,
+    spellName = spellName, spellIcon = spellIcon, slotInfo = slotInfo, isFreeSpell = isFreeSpell,
+    isCond = isCond, condList = condList, freeMod = freeMod, updateCooldown = updateCooldown, cursorSpell = cursorSpell,
+    SlotDrop = slotDrop, SlotPickup = slotPickup, SlotClear = slotClear, CycleCond = cycleCond,
+    AddSlot = addSlot, RemoveSlot = removeSlot,
+    SetName = setName, SetMacroName = setMacroName, SetAttack = setAttack, SetIcon = setIcon,
+    OpenIconPicker = openPicker,
+    AddGroup = addGroup, DupGroup = dupGroup, AskDelete = askDelete,
+    Save = function() saveGroup() end, Pickup = function() pickupGroup() end,
+    ToBasic = toBasic, RestoreOld = restoreOld,
+    SetShowStatus = setShowStatus, ToggleLog = function() F.ToggleLog() end,
+    SetMoving = function(on) F.SetMoving(on) end, IsMoving = function() return F.IsMoving() end,
+    ResetCondPos = function() F.ResetCondPos() end,
+    Status = function() return statusText:GetText(), statusColor end,
+    Hook = function(what, fn) hooks[what] = fn end,
+    OpenPage = openPage,
+    pageOn = false,
 }
 
 SLASH_ROTAKEY1 = "/rk"
@@ -1906,5 +1834,5 @@ SlashCmdList.ROTAKEY = function(msg)
         RotaKeyUI.FishCommand(rest)
         return
     end
-    F:SetShown(not F:IsShown())
+    openPage()
 end

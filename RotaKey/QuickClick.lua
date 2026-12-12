@@ -199,26 +199,7 @@ end
 local Q = CreateFrame("Frame", nil, F, "BackdropTemplate")
 Q:SetPoint("TOPLEFT", 10, -40)
 Q:SetPoint("BOTTOMRIGHT", -10, 10)
-Q:Hide()
-
-local tabMacro = UI.makeButton(F, "매크로", 70, 22)
-local tabQuick = UI.makeButton(F, "퀵클릭", 70, 22)
-tabQuick:SetPoint("TOPRIGHT", -36, -9)
-tabMacro:SetPoint("RIGHT", tabQuick, "LEFT", -4, 0)
-
-local function showTab(quick)
-    UI.left:SetShown(not quick)
-    UI.right:SetShown(not quick)
-    Q:SetShown(quick)
-    tabMacro:SetActive(not quick)
-    tabQuick:SetActive(quick)
-    UI.subTitle:SetText(quick and "퀵클릭 (파티창 클릭 시전)" or "스킬 로테이션")
-end
-tabMacro:SetScript("OnClick", function() showTab(false) end)
-tabQuick:SetScript("OnClick", function() showTab(true) end)
-tabMacro:SetScript("OnLeave", function(self) self:SetActive(self.active) end)
-tabQuick:SetScript("OnLeave", function(self) self:SetActive(self.active) end)
-F:HookScript("OnShow", function() showTab(Q:IsShown()) end)
+-- (0.20.0) 예전 매크로 편집 화면을 없애서 RotaKeyFrame은 이제 퀵클릭 창만 보여 줌(탭 없음)
 
 ---------------------------------------------------------------------------
 -- 퀵클릭 화면
@@ -477,7 +458,7 @@ ev:SetScript("OnEvent", function(_, e)
         if pending then
             apply()
             out("전투가 끝나 퀵클릭 설정을 적용했습니다.")
-            if Q:IsShown() then refreshList() end
+            if Q:IsVisible() then refreshList() end
         end
     else
         -- 파티 구성이 바뀌면 새로 생긴 창에도 붙이기 (조금 기다렸다가 한 번에)
@@ -501,5 +482,4 @@ end)
 SLASH_ROTAKEYQUICK1 = "/퀵클릭"
 SlashCmdList.ROTAKEYQUICK = function()
     F:Show()
-    showTab(true)
 end

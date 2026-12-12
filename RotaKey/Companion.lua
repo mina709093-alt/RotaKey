@@ -37,9 +37,10 @@ local function statusLines()
 end
 
 -- (0.15.0) 비서 창(코어 0.2.0): [열기] = 설정창(미니맵 단추 왼쪽 클릭과 같음)
+-- (0.20.0) 예전 창을 없애서 [열기] = 메인 창 성장 › 전투 매크로 › [그룹]
 local function openMain()
-    local f = rawget(_G, "RotaKeyFrame")
-    if type(f) == "table" and f.SetShown then f:SetShown(not f:IsShown()) end
+    local ui = rawget(_G, "RotaKeyUI")
+    if type(ui) == "table" and type(ui.OpenPage) == "function" then ui.OpenPage() end
 end
 
 -- (0.15.0) 옛 미니맵 단추: 코어가 "숨김"이면 숨기고, 아니면 보입니다(이 애드온에는 숨김 설정이 없음).
@@ -71,6 +72,30 @@ local function connect()
     })
     if type(ac.AddStatus) == "function" then pcall(ac.AddStatus, ADDON, statusLines, 81) end
     watchMinimap(ac)
+    -- (0.16.0) 통합 메인 창 2단계(코어 0.4.1+): 매크로 편집 창을 메인 창 성장 › 전투 매크로 페이지 안에 띄움.
+    --   전투 중에는 열지 않습니다(secure 페이지: 코어가 전투 뒤에 엶). 조건 단추·낚시 단추(보안 단추)는 화면에 따로 그대로.
+    --   /rk·미니맵 단추 등 여는 방법은 그대로이고, 예전 창 스위치면 예전처럼 따로 뜸.
+    -- (0.17.0) 코어 Kit이 있으면 페이지를 작은 탭으로: [내 매크로](새 화면, UI/MacroPage.lua) + (0.20.0) [그룹](UI/GroupPage.lua) + [퀵클릭].
+    --   코어가 옛 판(작은 탭·Kit 없음)이면 예전처럼 창 하나만.
+    local parts = type(NS) == "table" and NS.MacroPage and NS.MacroPage.Register(ac)
+    -- (0.18.0) [새로 만들기] 작은 탭: 템플릿 질문으로 새 게임 매크로 만들기 (UI/TemplatePage.lua)
+    if parts and NS.TemplatePage then NS.TemplatePage.Register(ac) end
+    if parts and NS.PastePage then NS.PastePage.Register(ac) end
+    -- (0.20.0) [그룹] 작은 탭: 예전 [그룹 편집(예전)] 창 대신 카드 화면 (UI/GroupPage.lua). 예전 창은 없앰
+    if parts and NS.GroupPage then NS.GroupPage.Register(ac) end
+    -- RotaKeyFrame은 이제 퀵클릭 창. 코어 Kit이 있으면 [퀵클릭] 작은 탭으로, 없으면 예전처럼 페이지 하나로
+    if type(ac.EmbedWindow) == "function" then
+        local def = {
+            cat = "growth", id = "macro", title = "전투 매크로", order = 70, module = ADDON, secure = true,
+            frame = "RotaKeyFrame", top = 38, -- 제목 줄만큼 올림
+            open = function() local f = rawget(_G, "RotaKeyFrame") if type(f) == "table" then f:Show() end end,
+        }
+        if parts then
+            def.part, def.title, def.order, def.pageTitle, def.pageOrder = "quick", "퀵클릭", 30, "전투 매크로", 70
+            def.top = 38
+        end
+        pcall(ac.EmbedWindow, def)
+    end
 end
 
 local ev = CreateFrame("Frame")
